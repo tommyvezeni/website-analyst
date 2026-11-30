@@ -20,7 +20,8 @@
   ferma dichiarandolo se non lo trova.
 
   Cosa NON viene mai toccato: .credentials.json, mcp.json, le chiavi esistenti
-  del settings.json diverse da `hooks.SessionEnd` e `autoMemoryEnabled`.
+  del settings.json diverse da `hooks.SessionEnd` e `autoMemoryEnabled`; in
+  `permissions.allow` si aggiungono soltanto le due voci di pulisci-scratchpad.py.
 
 .PARAMETER Account
   Numeri delle radici da installare. Default: 1, 2, 3.
@@ -105,7 +106,9 @@ $toolsTemplate = Join-Path $Template '.claude\templates\tools'
 $srcWipe = Join-Path $toolsTemplate 'session-end-wipe.ps1'
 $srcScrub = Join-Path $toolsTemplate 'scrub-claude-json.js'
 $srcStato = Join-Path $toolsTemplate 'stato-magazzino.ps1'
-foreach ($f in @($srcWipe, $srcScrub, $srcStato)) {
+$srcPerimetro = Join-Path $toolsTemplate 'wipe-temporanei-perimetro.ps1'
+$srcRegolaArtefatti = Join-Path $Template '.claude\rules\artefatti-temporanei.md'
+foreach ($f in @($srcWipe, $srcScrub, $srcStato, $srcPerimetro, $srcRegolaArtefatti)) {
   if (-not (Test-Path -LiteralPath $f)) {
     Scrivi "MANCA la copia di riferimento: $f" 'Red'
     Scrivi 'Le copie di riferimento vivono nel template, non in questo repository.' 'Yellow'
@@ -248,6 +251,24 @@ foreach ($r in $radici) {
     else { Copy-Item -LiteralPath $srcScrub -Destination $dstScrub -Force; $azioni += 'companion copiato' }
   }
 
+  $dstPerimetro = Join-Path $hooksDir 'wipe-temporanei-perimetro.ps1'
+  if (-not (Test-Path -LiteralPath $dstPerimetro) -or $Forza) {
+    if ($Verifica) { $azioni += 'guardia temporanei da copiare' }
+    else { Copy-Item -LiteralPath $srcPerimetro -Destination $dstPerimetro -Force; $azioni += 'guardia temporanei copiata' }
+  }
+
+  $dstRegolaArtefatti = Join-Path $r.Percorso 'rules\artefatti-temporanei.md'
+  $serveRegolaArtefatti = (-not (Test-Path -LiteralPath $dstRegolaArtefatti)) -or
+    ((Get-FileHash -LiteralPath $srcRegolaArtefatti).Hash -ne (Get-FileHash -LiteralPath $dstRegolaArtefatti).Hash)
+  if ($serveRegolaArtefatti) {
+    if ($Verifica) { $azioni += 'regola artefatti da copiare' }
+    else {
+      New-Item -ItemType Directory -Path (Split-Path -Parent $dstRegolaArtefatti) -Force | Out-Null
+      Copy-Item -LiteralPath $srcRegolaArtefatti -Destination $dstRegolaArtefatti -Force
+      $azioni += 'regola artefatti copiata'
+    }
+  }
+
   # --- il resoconto dei residui, in sola lettura e senza configurazione -----
   # Lo legge il promemoria di chiusura dell'account e, nei progetti che non ne hanno una
   # copia in tools/, chiudi-sessione.ps1.
@@ -288,6 +309,9 @@ foreach ($r in $radici) {
   $hookOk = $false
   if (Test-Path -LiteralPath $settings) {
     $hookOk = @(Select-String -LiteralPath $settings -Pattern 'SessionEnd' -ErrorAction SilentlyContinue).Count -gt 0
+    # dal 2026-11-30 la fusione porta anche il permesso di pulire lo scratchpad: un account
+    # con l'hook ma senza quel permesso si riallinea senza bisogno di -Forza
+    $hookOk = $hookOk -and (@(Select-String -LiteralPath $settings -Pattern 'pulisci-scratchpad' -SimpleMatch -ErrorAction SilentlyContinue).Count -gt 0)
   }
   if ((-not $hookOk) -or $Forza) {
     if ($Verifica) { $azioni += 'settings.json da aggiornare' }
